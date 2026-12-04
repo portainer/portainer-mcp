@@ -5,11 +5,27 @@ on:
     branches: [main]
   pull_request:
 
+env:
+  # The runner intermittently fails with "Resource temporarily unavailable
+  # (os error 11)" while uv *clones* a cached file into a build environment
+  # (seen for the Rust setup script and for packaging's LICENSE). That is
+  # reflink (FICLONE) on the runner's overlayfs returning EAGAIN rather than
+  # falling back, not anything in this repo — copying sidesteps it. The
+  # concurrency caps keep uv from opening many at once.
+  UV_LINK_MODE: copy
+  UV_CONCURRENT_INSTALLS: "1"
+  UV_CONCURRENT_DOWNLOADS: "1"
+  UV_CONCURRENT_BUILDS: "1"
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # Interpreter is pinned by .python-version (3.12), which setup-uv and
+      # `uv sync` both honour. Without it uv downloads the newest managed
+      # CPython, and on 3.15 pydantic-core has no wheel yet, so the install
+      # falls back to a source build that needs Rust on the runner.
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           enable-cache: true

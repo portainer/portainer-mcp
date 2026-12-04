@@ -138,6 +138,31 @@ Stack, container, and Kubernetes env values come back as `[REDACTED]`. The respo
 - The sentinel `[REDACTED]` is a literal placeholder — never quote it back to the user as if it were the real value.
 - Redaction covers `Env` / `EnvVars` shapes (stack `Env` pairs, Docker `KEY=VAL` strings, K8s `env[].value`). K8s `valueFrom` references are preserved — they're references to a Secret/ConfigMap, not the secret material itself.
 
+**Writing a stack back is safe — the server resolves the sentinel.** Portainer's
+`StackUpdate` and `StackUpdateGit` do `stack.Env = payload.Env` unconditionally,
+so a payload built from a redacted read would either clear every variable (Env
+omitted) or store the literal `[REDACTED]` (sentinel echoed). The MCP closes
+that loop on the request side, for `StackUpdate`, `StackUpdateGit`,
+`StackGitRedeploy`, `EdgeStackUpdate` and `edgeStackUpdateFromGit` (the
+edge-stack tools use `EnvVars`, not `Env`):
+
+| You send | What the server does |
+|---|---|
+| `Env` omitted / `null` | reads the stack and sends its current env back — preserve, not clear |
+| `Env` with `[REDACTED]` values | reads the stack and substitutes each stored value by name |
+| `Env: []` | passes through — the explicit way to clear every variable |
+| `Env` with real values | passes through untouched |
+| sentinel for a name the stack doesn't have | fails closed with a `ToolError`; nothing is sent |
+
+For the edge-stack tools (`EdgeStackUpdate`, `edgeStackUpdateFromGit`) the same
+table applies with `EnvVars` in place of `Env` (`EdgeStackInspect` returns it
+under that name).
+
+So: round-trip a redacted stack normally, keep the names it gave you, and drop
+a name from the list to delete that variable. Never substitute the sentinel for
+a value you actually intend to set, and never assume the resolved value is
+something you can read back — it still comes out redacted.
+
 ## Interpreting results, not just shrinking them
 
 Projecting the right fields only helps if you read them correctly. The
