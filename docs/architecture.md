@@ -359,6 +359,15 @@ Portainer's replace semantics (drop a name to delete that variable).
 The read is skipped when the payload carries no sentinel, so the cost
 falls only on round-trips that need it. Values live in memory for the
 duration of the call: never logged, never in an error, never returned.
+A read that doesn't return the env key as a list (or `null`, Go's nil
+slice) fails closed rather than being taken as empty.
+
+The read and the write are not atomic: an update landing between them
+is overwritten by the snapshot. Portainer's stack update endpoints take
+no version or precondition, so there is nothing to make the write
+conditional on. The window is the read-to-write latency of one call,
+and it narrows rather than creates the hazard — without the rewrite the
+caller's payload is built from its own earlier read, which is staler.
 
 `EdgeStackUpdate` carries the same hazard under a different key: its
 payload property is `EnvVars` (`[]portainer.Pair`), `EdgeStackInspect`

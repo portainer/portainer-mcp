@@ -250,6 +250,20 @@ async def test_stack_without_env_yields_an_empty_list():
     assert ctx.message.arguments["Env"] == []
 
 
+@pytest.mark.parametrize(
+    "body", [{"Id": 10}, {"Id": 10, "Env": "oops"}, ["not", "a", "stack"]]
+)
+@pytest.mark.parametrize(
+    "args", [{}, {"Env": [{"name": "OTHER", "value": SENTINEL}]}]
+)
+async def test_unconfirmed_env_shape_fails_closed(body, args):
+    mw = StackEnvRoundTripMiddleware(FakeClient(body=body))
+    seen: list = []
+    with pytest.raises(ToolError, match="could not be confirmed"):
+        await _run(mw, _ctx("StackUpdate", id=10, **args), seen)
+    assert seen == []
+
+
 # --- edge stacks (`EnvVars`, same hazard, different key) --------------------
 
 
