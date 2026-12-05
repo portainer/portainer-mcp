@@ -203,7 +203,21 @@ class StackEnvRoundTripMiddleware(Middleware):
                 f"{tool}: the stack read returned non-JSON while resolving "
                 f"{redaction.SENTINEL} env values; the update was not sent"
             ) from exc
-        return body.get(key) if isinstance(body, dict) else None
+        # The forwarded list replaces the stored one wholesale, so only a
+        # confirmed list may stand in for it. `null` is how Go encodes a nil
+        # slice (a stack with no env); a missing key or any other type means
+        # the response isn't the shape we expect, and guessing `[]` would
+        # clear every variable.
+        current = body.get(key, _MISSING) if isinstance(body, dict) else _MISSING
+        if current is None:
+            return []
+        if not isinstance(current, list):
+            raise ToolError(
+                f"{tool}: the stack read did not return a `{key}` list, so "
+                "its current env could not be confirmed; the update was not "
+                f"sent. Pass `{key}` explicitly (`[]` to clear)."
+            )
+        return current
 
     async def on_call_tool(
         self,
@@ -224,8 +238,7 @@ class StackEnvRoundTripMiddleware(Middleware):
             if tool not in _OMITTED_ENV_CLEARS:
                 # Upstream already treats nil as "keep"; nothing to fix.
                 return await call_next(context)
-            current = await self._fetch_env(arguments.get("id"), tool, key)
-            arguments[key] = current if isinstance(current, list) else []
+            arguments[key] = await self._fetch_env(arguments.get("id"), tool, key)
             logger.info(
                 "stack env preserved on %s (%s omitted; %d variable(s) restored)",
                 tool,
