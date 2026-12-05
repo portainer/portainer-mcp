@@ -329,6 +329,56 @@ nothing to match.
 guide, and `select` — the cap's escape hatch — is a no-op there, so a
 truncated guide would be a dead end.
 
+### Request shaping — `env_roundtrip.py`
+
+Redaction creates a request-side hazard that the response layers can't
+see. Portainer's stack update handlers replace the whole env list:
+
+```go
+stack.Env = payload.Env   // api/http/handler/stacks/stack_update.go
+stack.Env = payload.Env   // .../stack_update_git.go
+```
+
+so a caller holding only the sentinel has no safe payload — omit `Env`
+and the variables are cleared (a `${VAR}` in the compose file then
+deploys as an empty string), echo it back and the literal `[REDACTED]`
+is stored and deployed. `StackGitRedeploy` guards with
+`if payload.Env != nil`, so it is safe only for the omission case.
+
+`StackEnvRoundTripMiddleware` sits inside the guidance gate and outside
+the tool call. For `StackUpdate`, `StackUpdateGit`,
+`StackGitRedeploy` and `EdgeStackUpdate` it reads the stack's current
+env with the caller's
+own credential (`GET /stacks/{id}` — a server-side call, not a tool
+response, so no redaction applies) and rewrites the payload: an omitted
+`Env` becomes the current list, a `[REDACTED]` value is replaced by the
+stored value of that name, and a sentinel with no matching variable
+raises a `ToolError` instead of being forwarded. `Env: []` and real
+values pass through, so explicit clears and ordinary edits keep
+Portainer's replace semantics (drop a name to delete that variable).
+The read is skipped when the payload carries no sentinel, so the cost
+falls only on round-trips that need it. Values live in memory for the
+duration of the call: never logged, never in an error, never returned.
+A read that doesn't return the env key as a list (or `null`, Go's nil
+slice) fails closed rather than being taken as empty.
+
+The read and the write are not atomic: an update landing between them
+is overwritten by the snapshot. Portainer's stack update endpoints take
+no version or precondition, so there is nothing to make the write
+conditional on. The window is the read-to-write latency of one call,
+and it narrows rather than creates the hazard — without the rewrite the
+caller's payload is built from its own earlier read, which is staler.
+
+`EdgeStackUpdate` carries the same hazard under a different key: its
+payload property is `EnvVars` (`[]portainer.Pair`), `EdgeStackInspect`
+returns it, and redaction matches `envvars` too — so an echoed payload
+stores the sentinel on the edge stack. `edgeStackUpdateFromGit`
+(`PUT /edge_stacks/{id}/git`) is the same payload shape and the same
+key. Both get the same treatment, reading `GET /edge_stacks/{id}`, with
+the same rules; because neither handler is documented as guarding on
+nil, an omitted `EnvVars` is preserved rather than assumed safe (a
+no-op where upstream keeps it).
+
 ### Guidance gate — `guidance.py`
 
 The full hygiene guide is too large for the MCP `instructions` field

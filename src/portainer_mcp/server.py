@@ -78,6 +78,7 @@ from starlette.middleware import Middleware
 from portainer_mcp import (
     auth,
     auth_posture,
+    env_roundtrip,
     guidance,
     http_security,
     json_body,
@@ -463,6 +464,14 @@ def build_server() -> FastMCP:
             "guidance gate: enabled (guide delivered in-band, idle ttl=%ds)",
             guidance_ttl,
         )
+
+    # Inside the guidance gate (a bounced call is not a stack write, so it
+    # must not cost an upstream read) and before the tool runs: rewrites a
+    # stack `Env` payload whose values the caller could only have seen
+    # redacted. See env_roundtrip.py.
+    if not read_only:
+        mcp.add_middleware(env_roundtrip.StackEnvRoundTripMiddleware(client))
+        logger.info("stack env round-trip: enabled (redacted values resolved on write)")
 
     max_chars = int(
         os.environ.get("PORTAINER_MAX_RESPONSE_CHARS")
