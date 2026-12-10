@@ -63,14 +63,19 @@ Key things to internalise before changing code:
   OpenAPI responses as `{"result": …}` to fit MCP's structured-content
   schema. `_select_wrapper` unwraps that single-key envelope before
   projecting, so callers write `[].Id` rather than `result[].Id`.
-- **Empty JSON bodies go out as `{}`.** `json_body.install()` swaps every
-  OpenAPI tool's request director for `JsonBodyDirector`, which sends `{}`
-  when a route declares an `application/json` body and the model supplied
-  no body fields. FastMCP would otherwise send no body at all, and
-  Portainer's bare `json.Decoder` answers `400 … EOF` (a no-arg
-  `StackGitRedeploy` could never succeed). It runs right after
-  `from_openapi`, before `SelectArgTransform` wraps the tools; routes
+- **Empty JSON bodies go out as `{}`.** `json_body.install()` gives every
+  OpenAPI tool that declares an `application/json` body a
+  `JsonBodyDirector`, which sends `{}` when the model supplied no body
+  fields. FastMCP would otherwise send no body at all, and Portainer's bare
+  `json.Decoder` answers `400 … EOF` (a no-arg `StackGitRedeploy` could
+  never succeed). It patches the tools held by the `OpenAPIProvider`, which
+  `call_tool` runs. Don't read them from `mcp.list_tools()`: the middleware
+  there returns copies of tools with `$ref` schemas, so 41 tools in the
+  default profiles (87 under ALL) went unpatched in 2.45.1–2.45.3. Routes
   without a declared body are untouched.
+  Operations in `NO_EMPTY_BODY_OPERATIONS` keep the stock director: their
+  handlers replace stored settings with the body, so `{}` would wipe them.
+  Re-audit new JSON-body operations on every spec bump.
 - **Env values redacted before projection.** `redaction.redact_envs()`
   walks the parsed response in `_select_wrapper` and in the proxy tools
   *before* JMESPath `select` runs — so `select="Env[0].value"` lands on
@@ -241,25 +246,27 @@ production, not relative paths). To regenerate:
    call can never succeed no matter what's supplied; its `Type`/`type`
    enum is read from `policies.PolicyType` before `ENUM_STRIPS` empties it,
    not hand-copied, so it can't silently drift), marks `endpointId`
-   required on the three stack operations whose handlers fail without it
-   (`REQUIRED_ENDPOINT_ID_OPERATIONS`), and rewrites stray tabs. Extend
-   those constants when the upstream spec ships new defects — don't
-   hand-edit `portainer-patched.yaml`.
+   required on the three stack operations that fail without it on some or
+   all 2.45 servers (`REQUIRED_ENDPOINT_ID_OPERATIONS`), and rewrites stray
+   tabs. Extend those constants when the upstream spec ships new defects —
+   don't hand-edit `portainer-patched.yaml`.
 3. Re-audit the mitigations when the spec moves: upstream fixes its defects
    silently, so entries go stale without failing anything. 2.43 fixed all
    three original `EXCLUDED_OPERATION_IDS` defects and nobody noticed until
-   after the 2.44 release. The load-bearing ones as of 2.45 (re-audited,
-   unchanged from 2.44 except the policy-payload property injection and
-   the `endpointId` required-flip):
+   after the 2.44 release. The ones still needed as of 2.45.5:
    the `=` value-tag constructor (`portaineree.ConditionOperator` still
    ships a bare `=`, and a pristine `SafeLoader` raises on it), the
    `policies.PolicyType` and `images.Status` duplicate-enum strips, the
    `policies.policyCreatePayload`/`policies.policyConflictsPayload`
    property injections, the `endpointId` required-flip on
-   `StackGitRedeploy`/`StackUpdateGit`/`StackMigrate` (the tell that
-   upstream fixed it is the "before version 1.18.0" wording leaving the
-   parameter description), and the websocket/`edge_agent` drops — those
-   last two are policy, not defect, so they stay regardless.
+   `StackGitRedeploy`/`StackUpdateGit`/`StackUpdate`, and the
+   websocket/`edge_agent` drops — those last two are policy, not defect,
+   so they stay regardless. 2.45.4 fixed the two Git handlers, so their
+   flip only serves 2.45.0–2.45.3 servers: drop it once the MCP no longer
+   supports those. `StackUpdate`'s handler still requires the parameter
+   that 2.45.4+ documents as optional: drop its flip once upstream
+   documents it required again or the handler stops requiring it. 2.45.5
+   removed `endpointId` from `StackMigrate`, so it left the set.
 
 ## Versioning
 

@@ -34,7 +34,7 @@ info:
     \ repository was created.\n\nExample encoded value:\n\n```\neyJyZWdpc3RyeUlkIjoxfQ==\n\
     ```\n"
   title: PortainerEE API
-  version: 2.45.3
+  version: 2.45.5
 paths:
   /addon-store/v1/capabilities:
     get:
@@ -1163,6 +1163,8 @@ paths:
       responses:
         '204':
           description: Success
+        '400':
+          description: Invalid request
         '409':
           description: A backup is already in progress
         '500':
@@ -1923,6 +1925,8 @@ paths:
                 $ref: '#/components/schemas/github_com_portainer_portainer-ee_api_http_handler_customtemplates.fileResponse'
         '400':
           description: Invalid request
+        '403':
+          description: Access denied to resource
         '404':
           description: Custom template not found
         '500':
@@ -2074,7 +2078,8 @@ paths:
       - custom_templates
   /docker/{environmentId}/containers/{containerId}/gpus:
     get:
-      description: '**Access policy**:'
+      description: '**Access policy**: authenticated user with access to the environment
+        and to the container through its resource control'
       operationId: dockerContainerGpusInspect
       parameters:
       - description: Environment identifier
@@ -2083,12 +2088,12 @@ paths:
         required: true
         schema:
           type: integer
-      - description: Container identifier
+      - description: Container identifier (full ID, short ID or name)
         in: path
         name: containerId
         required: true
         schema:
-          type: integer
+          type: string
       responses:
         '200':
           description: Success
@@ -2098,11 +2103,14 @@ paths:
                 $ref: '#/components/schemas/containers.containerGpusResponse'
         '400':
           description: Bad request
+        '403':
+          description: Permission denied to access the container
         '404':
           description: Environment or container not found
         '500':
           description: Internal server error
       security:
+      - ApiKeyAuth: []
       - jwt: []
       summary: Fetch container gpus data
       tags:
@@ -2143,6 +2151,50 @@ paths:
       security:
       - jwt: []
       summary: Fetch image status for container
+      tags:
+      - docker
+  /docker/{environmentId}/containers/{containerId}/recreate:
+    post:
+      description: 'Recreates the container, optionally pulling its image first, and
+        moves its resource control and webhook to the new container.
+
+        **Access policy**: authenticated user with access to the environment and to
+        the container through its resource control'
+      operationId: dockerContainerRecreate
+      parameters:
+      - description: Environment identifier
+        in: path
+        name: environmentId
+        required: true
+        schema:
+          type: integer
+      - description: Container identifier (full ID, short ID or name)
+        in: path
+        name: containerId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/containers.RecreatePayload'
+        description: Recreate options
+      responses:
+        '200':
+          description: Success
+        '400':
+          description: Invalid request
+        '403':
+          description: Permission denied to recreate the container
+        '404':
+          description: Environment or container not found
+        '500':
+          description: Server error
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Recreate a container
       tags:
       - docker
   /docker/{environmentId}/containers/image_status/clear:
@@ -3881,7 +3933,8 @@ paths:
         '403':
           description: Unauthorized access or operation not allowed.
         '409':
-          description: Edge update schedule name already in use.
+          description: Edge update schedule name already in use, or another schedule
+            is still updating some of the environments.
         '500':
           description: Server error occurred while attempting to create the remote
             update procedure.
@@ -3974,7 +4027,8 @@ paths:
           description: Unable to find an Edge Update with the specified identifier
             inside the database
         '409':
-          description: Edge update schedule name already in use.
+          description: Edge update schedule name already in use, or another schedule
+            is still updating some of the environments.
         '500':
           description: Server error occurred while attempting to update the remote
             update procedure.
@@ -5113,7 +5167,7 @@ paths:
         '403':
           description: Permission denied
         '404':
-          description: endpoint not found
+          description: endpoint not found, or service not found or not accessible
         '500':
           description: Server error
       security:
@@ -5667,6 +5721,10 @@ paths:
                 items:
                   $ref: '#/components/schemas/portaineree.Registry'
                 type: array
+        '403':
+          description: Access denied to the environment or namespace
+        '404':
+          description: Environment not found
         '500':
           description: Server error
       security:
@@ -6365,6 +6423,10 @@ paths:
       description: 'Tests connectivity for a GitOps source, applying optional overrides
         to the stored configuration.
 
+        The test ignores the name and interval fields. To send any other field, the
+        user must be the owner of the source or an administrator. Other users can
+        only test the stored settings.
+
         **Access policy**: authenticated'
       operationId: GitOpsSourcesTestById
       parameters:
@@ -6379,8 +6441,9 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/sources.GitSourceUpdatePayload'
-        description: Optional connection overrides; omitted fields fall back to stored
-          values
+        description: Optional changes to the stored settings, used only for this test.
+          A field that is not sent keeps its stored value. Fields other than name
+          and interval need write access to the source
       responses:
         '200':
           description: Connection test result
@@ -6391,7 +6454,8 @@ paths:
         '400':
           description: Invalid request payload
         '403':
-          description: Access denied
+          description: Access denied, or the request changes settings and the user
+            has no write access to the source
         '404':
           description: Source not found
         '500':
@@ -14654,7 +14718,8 @@ paths:
     get:
       description: 'List all registries.
 
-        Administrators and edge-admins receive the full registry record (minus passwords).
+        Administrators and edge-admins receive the full registry record (minus passwords
+        and access tokens).
 
         All other authenticated users receive a scrubbed record containing only ID,
         Name, and Type.
@@ -15506,6 +15571,8 @@ paths:
           description: Success
         '400':
           description: Invalid request
+        '403':
+          description: Permission denied
         '500':
           description: Server error
       security:
@@ -15608,12 +15675,15 @@ paths:
         required: true
         schema:
           type: integer
-      - description: Environment identifier
+      - description: 'Environment (endpoint) identifier of the stack. Must be the
+          stack''s own EndpointId, from StackInspect or StackList. Do not pass a different
+          value: Portainer 2.45.4 and later return 403, and older servers move the
+          stack to it.'
         in: query
         name: endpointId
-        required: true
         schema:
           type: integer
+        required: true
       requestBody:
         content:
           application/json:
@@ -15799,9 +15869,10 @@ paths:
         required: true
         schema:
           type: integer
-      - description: 'Environment (endpoint) identifier of the stack. Required: the
-          server rejects the call without it. Read it from StackInspect/StackList
-          (EndpointId).'
+      - description: 'Environment (endpoint) identifier of the stack. Must be the
+          stack''s own EndpointId, from StackInspect or StackList. Do not pass a different
+          value: Portainer 2.45.4 and later return 403, and older servers move the
+          stack to it.'
         in: query
         name: endpointId
         schema:
@@ -15848,9 +15919,10 @@ paths:
         required: true
         schema:
           type: integer
-      - description: 'Environment (endpoint) identifier of the stack. Required: the
-          server rejects the call without it. Read it from StackInspect/StackList
-          (EndpointId).'
+      - description: 'Environment (endpoint) identifier of the stack. Must be the
+          stack''s own EndpointId, from StackInspect or StackList. Do not pass a different
+          value: Portainer 2.45.4 and later return 403, and older servers move the
+          stack to it.'
         in: query
         name: endpointId
         schema:
@@ -15890,7 +15962,7 @@ paths:
       - stacks
   /stacks/{id}/images_status:
     get:
-      description: '**Access policy**:'
+      description: '**Access policy**: restricted'
       operationId: stackImagesStatus
       parameters:
       - description: Stack identifier
@@ -15913,6 +15985,10 @@ paths:
                 $ref: '#/components/schemas/images.StatusResponse'
         '400':
           description: Bad request
+        '403':
+          description: Permission denied
+        '404':
+          description: Stack not found
         '500':
           description: Internal server error
       security:
@@ -15935,14 +16011,6 @@ paths:
         required: true
         schema:
           type: integer
-      - description: 'Environment (endpoint) identifier of the stack. Required: the
-          server rejects the call without it. Read it from StackInspect/StackList
-          (EndpointId).'
-        in: query
-        name: endpointId
-        schema:
-          type: integer
-        required: true
       requestBody:
         content:
           application/json:
@@ -15987,7 +16055,7 @@ paths:
         required: true
         schema:
           type: integer
-      - description: Environment identifier
+      - description: Environment(Endpoint) identifier the stack belongs to
         in: query
         name: endpointId
         required: true
@@ -16029,7 +16097,7 @@ paths:
         required: true
         schema:
           type: integer
-      - description: Environment identifier
+      - description: Environment(Endpoint) identifier the stack belongs to
         in: query
         name: endpointId
         required: true
@@ -17689,6 +17757,8 @@ paths:
           description: Permission denied
         '404':
           description: User not found
+        '409':
+          description: User is the last administrator
         '500':
           description: Server error
       security:
@@ -17768,7 +17838,8 @@ paths:
         '404':
           description: User not found
         '409':
-          description: Username already exist or Edge Compute features are not enabled
+          description: Username already exist, Edge Compute features are not enabled,
+            or the user is the last administrator
         '500':
           description: Server error
       security:
@@ -19673,6 +19744,12 @@ components:
             Required: true'
           type: string
       type: object
+    containers.RecreatePayload:
+      properties:
+        PullImage:
+          description: PullImage if true will pull the image
+          type: boolean
+      type: object
     containers.containerGpusResponse:
       properties:
         gpus:
@@ -20061,15 +20138,15 @@ components:
           - $ref: '#/components/schemas/edgestacks.helmRepositoryConfig'
           description: Helm repository configuration. ChartURL and ChartName are required.
         Name:
-          description: 'Name of the stack
+          description: 'Name of the stack, also used as the Helm release name
 
-            Max length: 255
+            Max length: 48
 
-            Name must only contains lowercase characters, numbers, hyphens, or underscores
+            Name must only contain lowercase characters, numbers, or hyphens
 
-            Name must start with a lowercase character or number
+            Name must start and end with a lowercase character or number
 
-            Example: stack-name or stack_123 or stack123_name'
+            Example: stack-name or stack-123'
           example: stack-name
           type: string
         StaggerConfig:
@@ -21749,7 +21826,10 @@ components:
 
             Name must start with a lowercase character or number
 
-            Example: stack-name or stack_123 or stackName'
+            Example: stack-name or stack_123 or stackName
+
+            With HelmConfig: max length 48, no underscores, must end with a lowercase
+            character or number'
           example: stack-name
           type: string
         PerDeviceConfigsGroupMatchType:
@@ -22189,6 +22269,11 @@ components:
         Time:
           format: int64
           type: integer
+        UpdaterPhase:
+          allOf:
+          - $ref: '#/components/schemas/portainer.UpdaterPhase'
+          description: UpdaterPhase is the step the updater reported, only set for
+            agent update edge stacks
         Version:
           type: integer
       type: object
@@ -27087,6 +27172,11 @@ components:
           type: integer
         Type:
           $ref: '#/components/schemas/portainer.EdgeStackStatusType'
+        UpdaterPhase:
+          allOf:
+          - $ref: '#/components/schemas/portainer.UpdaterPhase'
+          description: UpdaterPhase is the step the updater reported, only set for
+            agent update edge stacks
         Version:
           type: integer
       type: object
@@ -28578,6 +28668,20 @@ components:
           example: true
           type: boolean
       type: object
+    portainer.UpdaterPhase:
+      enum:
+      - started
+      - pulling
+      - succeeded
+      - failed
+      - already_in_progress
+      type: string
+      x-enum-varnames:
+      - UpdaterPhaseStarted
+      - UpdaterPhasePulling
+      - UpdaterPhaseSucceeded
+      - UpdaterPhaseFailed
+      - UpdaterPhaseAlreadyInProgress
     portainer.UserAccessPolicies:
       additionalProperties:
         $ref: '#/components/schemas/portainer.AccessPolicy'
@@ -30024,6 +30128,9 @@ components:
       properties:
         cronRule:
           description: Crontab rule to make periodical backups
+          type: string
+        password:
+          description: Password to encrypt the backup with. Required in FIPS mode
           type: string
         retentionDays:
           description: Number of days to retain backups (0 means keep forever)
@@ -32422,6 +32529,10 @@ components:
           items:
             type: string
           type: array
+        Atomic:
+          description: Atomic rolls back a failed Helm deployment (Helm --rollback-on-failure)
+          example: false
+          type: boolean
         AutoUpdate:
           $ref: '#/components/schemas/portainer.AutoUpdateSettings'
         ComposeFormat:
@@ -32582,7 +32693,10 @@ components:
             type: string
           type: array
         Atomic:
-          description: Enable atomic rollback on failure (Helm --atomic flag)
+          description: 'Atomic rolls back a failed Helm deployment (Helm --rollback-on-failure).
+
+            Omitting it leaves the recorded choice alone.'
+          example: true
           type: boolean
         AutoUpdate:
           $ref: '#/components/schemas/portainer.AutoUpdateSettings'

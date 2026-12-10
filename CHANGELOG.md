@@ -9,6 +9,94 @@ the MCP server.
 
 ## [Unreleased]
 
+## [2.45.5] — 2026-12-11
+
+Targets Portainer 2.45.x. The patch number is aligned with Portainer 2.45.5;
+there is no 2.45.4 release of this package.
+
+### Security
+
+- **Locked dependencies refreshed.** Packages with advisories in the old
+  lock: fastmcp 3.4.2 → 3.4.13 (GHSA-7xgj-8392-5q4r), mcp 1.28.1 → 1.30.0,
+  pyjwt 2.13.0 → 2.15.1, authlib 1.7.2 → 1.9.11, joserfc 1.6.8 → 1.8.0,
+  dnspython 2.8.0 → 2.9.2 and opentelemetry-api 1.41.1 → 1.46.1. Other
+  dependencies were refreshed too. This clears the known advisories in the
+  Docker image and the `.mcpb` bundles. PyPI installs already resolved
+  newer versions.
+
+### Changed
+
+- **Embedded spec bumped to Portainer EE 2.45.5** (was 2.45.3). Total
+  operations 472 → 473. The new operation is `dockerContainerRecreate`,
+  which recreates a container, optionally pulls its image first
+  (`PullImage`), and moves its resource control and webhook to the new
+  container. It carries the `docker` tag, so default
+  `BASE,DOCKER,KUBERNETES,GITOPS` coverage moves 239 → 240 and the
+  six-profile union 378 → 379. No tags were added or removed. New optional
+  fields: `password` on `UpdateLocalBackupSettings` (encrypts the backup;
+  required in FIPS mode) and `Atomic` on `StackCreateKubernetesGit` (rolls
+  back a failed Helm deployment). Every spec-defect mitigation except the
+  `endpointId` change below still applies unchanged.
+- **Portainer 2.45.4/2.45.5 permission changes non-admin users may notice.**
+  Nothing in this server changed for them.
+  - 2.45.5: `endpointRegistriesList` needs access to the environment, and
+    returns `403` without it.
+  - 2.45.5: Podman's own API (`/libpod/...`) through `docker_proxy` is
+    admin-only and returns `403`. Docker-compatible paths still follow
+    normal access rules.
+  - 2.45.5: through `docker_proxy`, browsing the agent host's files and
+    `/key` are admin-only; browsing a volume needs access to that volume.
+  - 2.45.5: `EndpointList` and `EndpointInspect` redact `EdgeID` and
+    `EdgeKey` for non-admins.
+  - 2.45.5: only admins can make a public resource control non-public
+    (`ResourceControlUpdate` returns `403`).
+  - 2.45.4: the last administrator can't be deleted or demoted.
+    `UserDelete` and `UserUpdate` return `409`.
+  - 2.45.4: a non-admin's stack that sets `use_api_socket` is rejected when
+    the environment disables bind mounts for regular users.
+- **Hygiene skill: projection for `dockerContainerRecreate`.** The tool
+  returns the new container's full inspect body. The skill now suggests a
+  `select` that keeps only the new ID, name, image and state. Approach from
+  [#119](https://github.com/portainer/portainer-mcp/pull/119) by
+  @itstonero.
+
+### Fixed
+
+- **`dockerContainerGpusInspect` accepts string container IDs and names.**
+  Upstream 2.45.3 typed `containerId` as an integer, so the tool rejected
+  real container IDs. 2.45.5 types it as a string.
+- **`endpointId` on stack operations.**
+  - `StackGitRedeploy` and `StackUpdateGit` keep it required. 2.45.4 fixed
+    their handlers, but 2.45.0–2.45.3 servers still fail without it.
+  - `StackUpdate` keeps it required. The spec has documented it as optional
+    since 2.45.4, but the handler still rejects a call without it with
+    `400`.
+  - The argument description now says to pass the stack's own
+    `EndpointId`. Portainer 2.45.4 and later return `403` for a different
+    value; older servers move the stack to it.
+  - `StackMigrate` no longer has the argument. 2.45.5 removed it, and the
+    old flip was never needed: the 2.45.0–2.45.4 handlers load the source
+    environment from the stored stack and overwrite the value with the
+    body's `EndpointID` before using it.
+- **Bare write calls on tools with `$ref` body schemas no longer fail with
+  `400 Invalid request payload: EOF`.** In 2.45.1–2.45.3 the fix that sends
+  `{}` when every body field is omitted reached copies of 41 tools in the
+  default profiles (87 under ALL), not the tools that run. That included
+  `StackGitRedeploy`, the case it was written for. The operations in the
+  next entry are the exception.
+- **`{}` is no longer sent to operations whose handlers replace stored
+  settings with the body.** A bare call to them wiped settings. For
+  example, `StackUpdateGit` cleared the branch, env vars, auto-update and
+  the shared GitOps source's credentials. Their bare calls now fail with
+  `400`. Four default-profile operations had this since 2.45.1:
+  `GitOpsSourcesUpdateAccess`, `UpdateKubernetesServiceAccountImagePullSecrets`,
+  `KubernetesNamespacesToggleSystem` and `DefaultRegistryUpdate`. Seven in
+  other profiles did too. All 22 are listed in `NO_EMPTY_BODY_OPERATIONS`
+  in `json_body.py`. Partial payloads on these operations still clear the
+  fields they omit; that is Portainer's behaviour. `{}` now goes out on 72
+  tools in the default profiles and 144 under ALL; without the exclusions
+  it would be 81 and 166.
+
 ## [2.45.3] — 2026-10-23
 
 Targets Portainer 2.45.x. The patch number is aligned with Portainer 2.45.3;

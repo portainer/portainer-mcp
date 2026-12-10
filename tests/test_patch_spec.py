@@ -10,7 +10,12 @@ import copy
 
 import yaml
 
-from patch_spec import ENDPOINT_ID_DESCRIPTION, patch
+from patch_spec import (
+    ENDPOINT_ID_DESCRIPTION,
+    REQUIRED_ENDPOINT_ID_OPERATIONS,
+    patch,
+)
+from portainer_mcp.server import SPEC_PATH
 
 
 def _spec(paths: dict | None = None, schemas: dict | None = None) -> dict:
@@ -164,12 +169,13 @@ def test_enum_strip_missing_schema_is_noop():
     assert spec["components"]["schemas"] == {}
 
 
-# --- endpointId required on the stack git/migrate operations ----------------
+# --- endpointId required on the stack git/update operations -----------------
 
 
-_LEGACY_ENDPOINT_ID_TEXT = (
-    "Stacks created before version 1.18.0 might not have an associated "
-    "environment(endpoint) identifier."
+_UPSTREAM_ENDPOINT_ID_TEXT = (
+    "Environment(Endpoint) identifier the stack belongs to. It can only be "
+    "used by an administrator to bind a legacy stack that has no environment "
+    "recorded."
 )
 
 
@@ -178,7 +184,7 @@ def _stack_op(operation_id: str, required: bool | None = None) -> dict:
         "name": "endpointId",
         "in": "query",
         "schema": {"type": "integer"},
-        "description": _LEGACY_ENDPOINT_ID_TEXT,
+        "description": _UPSTREAM_ENDPOINT_ID_TEXT,
     }
     if required is not None:
         param["required"] = required
@@ -199,7 +205,7 @@ def test_endpoint_id_becomes_required_on_affected_operations():
     ops = {
         ("/stacks/{id}/git/redeploy", "put"): "StackGitRedeploy",
         ("/stacks/{id}/git", "post"): "StackUpdateGit",
-        ("/stacks/{id}/migrate", "post"): "StackMigrate",
+        ("/stacks/{id}", "put"): "StackUpdate",
     }
     spec = _spec(paths={p: {m: _stack_op(oid)} for (p, m), oid in ops.items()})
     patch(spec)
@@ -218,11 +224,48 @@ def test_endpoint_id_untouched_on_other_operations():
             "/stacks/{id}": {"delete": _stack_op("StackDelete", required=True)},
             # Genuinely optional elsewhere; the fix is per-operation, not per-name.
             "/stacks/{id}/file": {"get": _stack_op("StackFileInspect")},
+            # 2.45.5 removed its `endpointId` parameter; the patcher must not
+            # add one back.
+            "/stacks/{id}/migrate": {
+                "post": {
+                    "operationId": "StackMigrate",
+                    "parameters": [
+                        {
+                            "name": "id",
+                            "in": "path",
+                            "required": True,
+                            "schema": {"type": "integer"},
+                        }
+                    ],
+                }
+            },
         }
     )
     before = copy.deepcopy(spec)
     patch(spec)
     assert spec == before
+
+
+def test_bundled_spec_requires_endpoint_id_on_every_listed_operation():
+    # Catches an entry that matches nothing in the shipped spec, as
+    # StackMigrate's did once upstream removed its `endpointId`.
+    spec = yaml.safe_load(SPEC_PATH.read_text())
+    found = {}
+    for methods in spec["paths"].values():
+        for op in methods.values():
+            if isinstance(op, dict) and op.get("operationId") in (
+                REQUIRED_ENDPOINT_ID_OPERATIONS
+            ):
+                found[op["operationId"]] = [
+                    p
+                    for p in op.get("parameters") or ()
+                    if p.get("in") == "query" and p.get("name") == "endpointId"
+                ]
+    assert set(found) == REQUIRED_ENDPOINT_ID_OPERATIONS
+    for operation_id, params in found.items():
+        assert len(params) == 1, operation_id
+        assert params[0]["required"] is True, operation_id
+        assert params[0]["description"] == ENDPOINT_ID_DESCRIPTION, operation_id
 
 
 # --- policy request-body property injection ---------------------------------
