@@ -4,10 +4,10 @@ UPSTREAM_DIR  := spec/upstream
 .PHONY: specs dev
 
 # Refresh src/portainer_mcp/data/portainer-patched.yaml from upstream
-# Usage: make specs VERSION=2.45.3
+# Usage: make specs VERSION=2.45.5
 specs:
 	@if [ -z "$(VERSION)" ]; then \
-		echo "VERSION is required, e.g. make specs VERSION=2.45.3" >&2; \
+		echo "VERSION is required, e.g. make specs VERSION=2.45.5" >&2; \
 		exit 1; \
 	fi
 	@if [ -d $(UPSTREAM_DIR)/.git ]; then \
