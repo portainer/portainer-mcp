@@ -9,6 +9,17 @@ the MCP server.
 
 ## [Unreleased]
 
+### Added
+
+- **Manual run for the `.mcpb` release workflow.** It rebuilds an existing
+  tag's bundles. With `publish` off (the default) it only builds. See Recovery in [`docs/release.md`](docs/release.md).
+
+### Fixed
+
+- **`.mcpb` macOS build moved from `macos-14` to `macos-15`.** GitHub retired
+  the `macos-14` runner, so the 2.45.5 macOS build never started and no
+  GitHub Release was created for 2.45.5.
+
 ## [2.45.5] — 2026-12-14
 
 Targets Portainer 2.45.x. The patch number is aligned with Portainer 2.45.5;
