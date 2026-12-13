@@ -9,7 +9,7 @@ the MCP server.
 
 ## [Unreleased]
 
-## [2.45.5] — 2026-12-11
+## [2.45.5] — 2026-12-14
 
 Targets Portainer 2.45.x. The patch number is aligned with Portainer 2.45.5;
 there is no 2.45.4 release of this package.
