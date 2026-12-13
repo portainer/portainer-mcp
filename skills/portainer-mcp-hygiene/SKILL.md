@@ -191,6 +191,13 @@ Fetch with projection, group client-side:
 docker_proxy(environment_id=N, path="/containers/json", select="[].Image")
 ```
 
+**"Recreate container X in environment N."**
+`dockerContainerRecreate` returns the new container's full inspect body. The ID changes, so keep it:
+```
+dockerContainerRecreate(environmentId=N, containerId="X",
+                        select="{id:Id,name:Name,image:Config.Image,state:State.Status}")
+```
+
 **"One-line pod summary in environment N."**
 ```
 kubernetes_proxy(environment_id=N, path="/api/v1/pods",
@@ -282,11 +289,13 @@ keep the stack's stored ref, env and Git credentials, and the server sends an
 empty JSON object on your behalf (Portainer rejects a *missing* body with
 `400 … EOF`, so there is no need for a decoy field such as `Prune: false`).
 What *is* mandatory is the `endpointId` argument, on `StackGitRedeploy`,
-`StackUpdateGit` and `StackMigrate` alike. Upstream documents it as an optional
-fallback for pre-1.18 stacks, but the handler applies a missing value as
-environment 0, so every call without it fails with `Object not found inside
-the database (bucket=endpoints, key=0)` whatever the stack's age. Read it off
-`StackInspect` or `StackList` (`EndpointId`).
+`StackUpdateGit` and `StackUpdate` alike. Pass the stack's own `EndpointId`,
+read off `StackInspect` or `StackList`. Never pass a different environment:
+Portainer 2.45.4 and later return `403`, and older servers move the stack to
+it. Without the argument, `StackUpdate` fails with `400` on every 2.45 server,
+and the two Git operations fail before 2.45.4 with `Object not found inside the
+database (bucket=endpoints, key=0)`. To move a stack, use `StackMigrate` with the
+target environment in the body.
 
 **`StackUpdateGit` changes the Git *settings*, not the running deployment —
 and its response looks like it already redeployed.** Repointing a ref or
@@ -301,6 +310,31 @@ tempts you to report the upgrade as live when nothing rolled out. To actually
 apply the change, follow with `StackGitRedeploy`, then verify out-of-band that
 `CurrentDeploymentInfo` (and `ConfigHash`) advanced to the new ref — don't read
 the running state off the `StackUpdateGit` response.
+
+**Some update tools replace stored settings with what you send.** Unlike
+`StackGitRedeploy`, they clear fields you omit instead of keeping them. Read
+the current values first and send them back with your change.
+
+- `StackUpdateGit`: send back `RepositoryReferenceName`, `AutoUpdate`, `Env`,
+  `Registries`, `Prune` and `TLSSkipVerify`. For credentials, pass `SourceID`
+  (read `GitSourceId` from `StackInspect`; `StackList` returns null); it
+  carries TLS too. Otherwise send `RepositoryAuthentication: true` with an
+  empty `RepositoryPassword` to keep the stored credentials. The API never
+  returns the password. Omitting `TLSSkipVerify` resets it to `false` on the
+  stack and on its shared GitOps source.
+- `Env` values come back as `[REDACTED]` (see *Env values are redacted by
+  default*), so you can't send them back. Ask the user for the values, or
+  for `PORTAINER_EXPOSE_ENV_VALUES=1`. Never send `[REDACTED]` back.
+- `EndpointUpdate` and `EndpointSettingsUpdate` clear `DeploymentOptions`
+  if you omit it. Other fields are kept.
+- The same applies to `StackUpdate`, `endpointRegistryAccess`,
+  `GitOpsSourcesUpdateAccess`, the edge group, edge job and edge stack Git
+  updates, and the backup settings tools.
+- A bare call to these tools fails with `400 Invalid request payload: EOF`
+  on purpose. Don't add a placeholder field such as `Prune: false` to get
+  past it: that sends the replace and wipes the settings.
+- A bare `AddonInstall` on an installed add-on upgrades it and resets its
+  Helm values.
 
 **`StackCreateKubernetesGit` — the inline `Repository*` fields work but are
 the legacy path.** Most of its schema (`RepositoryURL`,
@@ -343,6 +377,7 @@ the object itself.
 
 - Environment-level summary (counts, status, reachability) → `EndpointList` with snapshot projection, or `EndpointSummaryCounts`/`dockerDashboard` if the question is purely aggregate.
 - Docker things on a specific environment → `docker_proxy`. The OpenAPI-generated `dockerContainerGpusInspect`, `containerImageStatus`, etc. are specific helpers; use them when they directly answer the question, otherwise the proxy is more flexible.
+  On Podman environments, use the Docker-compatible paths (`/containers/json` and so on). From Portainer 2.45.5, Podman's own API (`/libpod/...`) through `docker_proxy` is limited to administrators and edge administrators; anyone else gets `403 access denied to resource`. That is a server permission, not a bad call: don't retry, and tell the user.
 - Kubernetes things on a specific environment → either the OpenAPI-generated `GetAllKubernetes*` / `GetKubernetes*` tools (Portainer-aware, often already filtered) or `kubernetes_proxy` (raw K8s API, full flexibility). Prefer the typed tool when it exists; fall back to the proxy for paths Portainer doesn't surface natively.
 - Helm releases → `HelmList`, `HelmGet`, `HelmGetHistory`. Don't try to route Helm through the K8s proxy — Portainer's Helm tools see the release metadata the K8s API alone doesn't.
 - Mutations (POST/PUT/DELETE) → only in read-write mode. If the server is in `PORTAINER_READ_ONLY=1`, non-GET calls are rejected at the tool with a clear error. Don't retry mutations as GET when this happens — surface the read-only state to the user. See *Mutations: verify, recover, clean up* above for verifying success and cleaning up after writes.
@@ -387,4 +422,4 @@ contradicts an explicit claim in this file, is reportable.
 
 ---
 
-Skill version: 2.45.3 (matches the `mcp-portainer` release tag this file shipped with).
+Skill version: 2.45.5 (matches the `mcp-portainer` release tag this file shipped with).

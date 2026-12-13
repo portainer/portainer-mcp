@@ -45,23 +45,34 @@ EXCLUDED_TAGS = frozenset({"edge_agent"})
 
 EXCLUDED_PATH_PREFIXES = ("/websocket",)
 
-# `endpointId` on these stack operations is documented as an optional fallback
-# for pre-1.18 stacks that carry no environment id, but the handlers read a
-# missing value as 0 and assign it to the stack *unconditionally* before the
-# environment lookup, so every call without it fails with `Object not found
-# inside the database (bucket=endpoints, key=0)` whatever the stack's age
-# (portainer-mcp #106; CE and EE handlers match as of 2.45.0). The web UI
-# always sends it, which is how it survived. Marking it required makes FastMCP
-# enforce the tool argument instead of relying on the model to read prose.
-# Stale-check: drop an entry once upstream ships it `required: true` or the
-# "before version 1.18.0" wording leaves its description.
+# `endpointId` on these stack operations is marked required so FastMCP
+# enforces the tool argument instead of relying on the model to read prose.
+#
+# - `StackGitRedeploy`, `StackUpdateGit`: documented optional. Through 2.45.3
+#   the handlers read a missing value as 0 and assign it to the stack before
+#   the environment lookup, so every call without it fails with `Object not
+#   found inside the database (bucket=endpoints, key=0)` (portainer-mcp #106).
+#   2.45.4 fixed the handlers: a missing value now means the stack's own
+#   environment. Stale-check: drop these two once the MCP no longer serves
+#   servers older than 2.45.4.
+# - `StackUpdate`: documented optional since 2.45.4, but the handler still
+#   reads it as a required query parameter and returns 400 without it.
+#   Stale-check: drop it once upstream documents it required again or the
+#   handler stops requiring it.
+#
+# A value other than the stack's own environment returns 403 from 2.45.4
+# (only an admin may bind a legacy stack with no environment). Before 2.45.4
+# the handlers move the stack to the value passed.
+# `StackMigrate` was in this set until 2.45.5 removed its `endpointId`
+# parameter (the handler reads the target environment from the body).
 REQUIRED_ENDPOINT_ID_OPERATIONS = frozenset(
-    {"StackGitRedeploy", "StackUpdateGit", "StackMigrate"}
+    {"StackGitRedeploy", "StackUpdateGit", "StackUpdate"}
 )
 ENDPOINT_ID_DESCRIPTION = (
-    "Environment (endpoint) identifier of the stack. Required: the server "
-    "rejects the call without it. Read it from StackInspect/StackList "
-    "(EndpointId)."
+    "Environment (endpoint) identifier of the stack. Must be the stack's own "
+    "EndpointId, from StackInspect or StackList. Do not pass a different "
+    "value: Portainer 2.45.4 and later return 403, and older servers move "
+    "the stack to it."
 )
 
 # Schemas whose `enum` lists every value twice (swaggo emits the varname list

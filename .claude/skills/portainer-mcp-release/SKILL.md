@@ -100,6 +100,7 @@ Output is in two parts: per-profile coverage numbers (use these in `docs/profile
 - **Dropped tags**: any orphan from last release that's missing now means upstream removed that tag — drop the row, drop the mention anywhere else.
 - **New tags**: any orphan that wasn't in last release means upstream added one — decide if it belongs in a profile or stays orphan. New orphans need a one-line description in the table; lift it from a quick scan of operations carrying that tag in the spec.
 - **Op count shifts**: per-tag deltas tell you which areas got expanded upstream. Worth a line in the CHANGELOG if a profile grew meaningfully.
+- **New JSON-body operations**: read each new handler. If it replaces stored settings with the body (clears fields the body omits), add its operationId to `NO_EMPTY_BODY_OPERATIONS` in `src/portainer_mcp/json_body.py`, so a bare call fails with `400` instead of sending `{}`.
 
 ### 6. Update files
 

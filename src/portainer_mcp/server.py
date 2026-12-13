@@ -420,11 +420,14 @@ def build_server() -> FastMCP:
         auth=auth_provider,
         instructions=INSTRUCTIONS,
     )
-    # Before the proxy tools are registered and before SelectArgTransform wraps
-    # anything: install() only touches OpenAPI tools and needs the originals.
+    # Read-only mode may expose no JSON-body routes; every shipped profile
+    # does in read-write mode.
     patched = asyncio.run(json_body.install(mcp))
-    if not patched:
-        raise RuntimeError("JsonBodyDirector reached no OpenAPI tools")
+    if not patched and not read_only:
+        raise RuntimeError(
+            "JsonBodyDirector reached no tools; FastMCP's OpenAPI internals "
+            "have likely changed"
+        )
     logger.info("empty JSON bodies sent as `{}` on %d tools", patched)
     if no_proxy:
         logger.info("proxy tools skipped (PORTAINER_NO_PROXY=1)")
