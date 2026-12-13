@@ -6,7 +6,8 @@
 # workflow failed but PyPI and Docker Hub already published. It checks out the
 # tag's code, not the branch it was started from. With publish off (the
 # default) it only builds, so a runner change can be tested against an old tag
-# without touching its GitHub Release.
+# without touching its GitHub Release. With publish on, it stops if the
+# Release already has .mcpb bundles.
 #
 # Deliberately off the PyPI/Docker critical path (separate workflow): a
 # PyInstaller hiccup must not block the wheel publish. PyInstaller can't
@@ -94,6 +95,27 @@ jobs:
     permissions:
       contents: write           # create/update the GitHub Release
     steps:
+      # A manual run only fills in a missing Release. It never replaces
+      # bundles users may already have downloaded. A tag-push rerun still
+      # replaces them (--clobber below).
+      - name: Refuse to replace published bundles
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! count=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --json assets --jq '[.assets[].name | select(endswith(".mcpb"))] | length' 2>"$RUNNER_TEMP/gh-err.txt"); then
+            if grep -q "release not found" "$RUNNER_TEMP/gh-err.txt"; then
+              exit 0            # no Release yet: the next step creates it
+            fi
+            cat "$RUNNER_TEMP/gh-err.txt" >&2  # any other error: stop rather than guess
+            exit 1
+          fi
+          if [ "$count" -gt 0 ]; then
+            echo "Release $TAG already has $count .mcpb bundle(s). A manual run doesn't replace them." >&2
+            exit 1
+          fi
+
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           path: artifacts

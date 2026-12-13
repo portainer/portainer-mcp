@@ -12,7 +12,9 @@ the MCP server.
 ### Added
 
 - **Manual run for the `.mcpb` release workflow.** It rebuilds an existing
-  tag's bundles. With `publish` off (the default) it only builds. See Recovery in [`docs/release.md`](docs/release.md).
+  tag's bundles. With `publish` off (the default) it only builds. With
+  `publish` on, it won't replace bundles already on the Release. See
+  Recovery in [`docs/release.md`](docs/release.md).
 
 ### Fixed
 

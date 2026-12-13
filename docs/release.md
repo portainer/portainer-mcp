@@ -134,8 +134,9 @@ receive plain `X.Y.Z`.
   1. `tag` = `X.Y.Z`, `publish` off. This builds the three bundles from the
      tag's code and stops before the GitHub Release.
   2. Once all three builds pass, run it again with `publish` on. This creates
-     the GitHub Release if it's missing and uploads the bundles, replacing
-     any already attached.
+     the GitHub Release if it's missing and uploads the bundles. It stops
+     without uploading if the Release already has any `.mcpb` bundles. To
+     replace them, delete them from the Release first.
 
   `gh release create` marks the new Release as Latest, so don't publish for
   a tag older than the current Latest release.
