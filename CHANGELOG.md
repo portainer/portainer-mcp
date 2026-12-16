@@ -24,8 +24,8 @@ the MCP server.
 
 ### Security
 
-- **PyPI and Docker Hub publish jobs run in the `portainer` environment.** The
-  environment only accepts `X.Y.Z` tags, and only repo admins can push tags.
+- **PyPI and Docker Hub publish jobs run in the `portainer` environment.** They
+  start only on `X.Y.Z` tags, and only repo admins can push tags.
 
 ## [2.45.5] — 2026-12-14
 
