@@ -23,7 +23,13 @@ No PyPI tokens and no token rotation. If you ever rename the distribution,
 register new Pending Publishers under the new name.
 
 The PyPI and Docker Hub publish jobs run in the `release` GitHub environment.
-It only accepts `X.Y.Z` tags, and only repo admins can push tags.
+The workflows only name it; these GitHub settings do the restricting:
+
+- **GitHub → Settings → Environments → release → Deployment branches and
+  tags** — selected tags only, with the rule `[0-9]*.[0-9]*.[0-9]*`.
+- **GitHub → Settings → Rules → Rulesets** — a tag ruleset on all tags that
+  restricts creation, updates and deletion, with only repo admins in the
+  bypass list.
 
 ### Docker Hub (image publish)
 
