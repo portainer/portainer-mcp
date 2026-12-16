@@ -50,7 +50,9 @@ It's a runner matrix, not multi-arch-in-one-job: PyInstaller freezes the
 running interpreter and can't cross-compile, so each platform builds natively.
 Current targets:
 
-- `darwin-arm64` (macOS, `macos-14`) — Apple Silicon only for now.
+- `darwin-arm64` (macOS, `macos-15`) — Apple Silicon only for now. GitHub
+  retired `macos-14` in November 2026. Use the oldest macOS GitHub still hosts,
+  so the bundle runs on as many Macs as possible.
 - `win32-x64` (`windows-latest`)
 - `linux-x64` (`ubuntu-latest`)
 
@@ -63,7 +65,9 @@ placeholder — nothing to hand-bump at release), and packs
 `GITHUB_TOKEN` with `contents: write`.
 
 The workflow is deliberately off the PyPI/Docker critical path — a PyInstaller
-failure on one platform won't block the wheel publish.
+failure on one platform won't block the wheel publish. To recover from such a
+failure without a new version, run the workflow by hand (see
+[Recovery](#recovery)).
 
 **The bundles are unsigned.** macOS Gatekeeper and Windows SmartScreen flag
 downloaded unsigned binaries, so the install isn't yet one-click from a
@@ -124,3 +128,15 @@ receive plain `X.Y.Z`.
   the same version, even after a yank. Bump the patch and retag.
 - **Trusted Publishing OIDC failure:** the Pending Publisher's repo /
   workflow values must match exactly (case-sensitive).
+- **Rebuilding an existing tag's `.mcpb` bundles:** fix the workflow on
+  `main`, then **GitHub → Actions → Release (MCPB) → Run workflow** from
+  `main`:
+  1. `tag` = `X.Y.Z`, `publish` off. This builds the three bundles from the
+     tag's code and stops before the GitHub Release.
+  2. Once all three builds pass, run it again with `publish` on. This creates
+     the GitHub Release if it's missing and uploads the bundles. It stops
+     without uploading if the Release already has any `.mcpb` bundles. To
+     replace them, delete them from the Release first.
+
+  `gh release create` marks the new Release as Latest, so don't publish for
+  a tag older than the current Latest release.

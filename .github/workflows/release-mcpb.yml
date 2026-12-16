@@ -2,6 +2,13 @@
 # Builds the Claude Desktop .mcpb bundles (one per platform) and attaches them
 # to the GitHub Release on every X.Y.Z tag push.
 #
+# Run it by hand (workflow_dispatch) to rebuild an existing tag when this
+# workflow failed but PyPI and Docker Hub already published. It checks out the
+# tag's code, not the branch it was started from. With publish off (the
+# default) it only builds, so a runner change can be tested against an old tag
+# without touching its GitHub Release. With publish on, it stops if the
+# Release already has .mcpb bundles.
+#
 # Deliberately off the PyPI/Docker critical path (separate workflow): a
 # PyInstaller hiccup must not block the wheel publish. PyInstaller can't
 # cross-compile, so each platform builds on its own native runner.
@@ -12,6 +19,20 @@ on:
   push:
     tags:
       - '[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing X.Y.Z tag to build
+        required: true
+        type: string
+      publish:
+        description: Create or update the GitHub Release for the tag
+        type: boolean
+        default: false
+
+env:
+  # inputs.tag is empty on a tag push.
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: read
@@ -22,7 +43,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14        # Apple Silicon
+          - os: macos-15        # Apple Silicon; oldest macOS GitHub still hosts
             target: darwin-arm64
           - os: windows-latest
             target: win32-x64
@@ -33,7 +54,15 @@ jobs:
       run:
         shell: bash             # git-bash on windows-latest
     steps:
+      - name: Check tag format
+        run: |
+          if ! [[ "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "tag '$TAG' is not X.Y.Z" >&2
+            exit 1
+          fi
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: refs/tags/${{ env.TAG }}
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           enable-cache: true
@@ -41,10 +70,9 @@ jobs:
 
       - name: Verify tag matches pyproject version
         run: |
-          tag="${GITHUB_REF#refs/tags/}"
           version=$(uv run python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
-          if [ "$tag" != "$version" ]; then
-            echo "tag $tag does not match pyproject version $version" >&2
+          if [ "$TAG" != "$version" ]; then
+            echo "tag $TAG does not match pyproject version $version" >&2
             exit 1
           fi
 
@@ -52,7 +80,7 @@ jobs:
       - run: uv run pytest
 
       - name: Build .mcpb
-        run: packaging/mcpb/build.sh "${{ matrix.target }}" "${GITHUB_REF#refs/tags/}"
+        run: packaging/mcpb/build.sh "${{ matrix.target }}" "$TAG"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -62,10 +90,37 @@ jobs:
 
   release:
     needs: build
+    if: github.event_name == 'push' || inputs.publish
+    # One publish per tag at a time, so a queued run sees the bundles the
+    # previous run uploaded. Tag-push and manual runs share the group.
+    concurrency:
+      group: release-mcpb-${{ inputs.tag || github.ref_name }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: write           # create/update the GitHub Release
     steps:
+      # A manual run only fills in a missing Release. It never replaces
+      # bundles users may already have downloaded. A tag-push rerun still
+      # replaces them (--clobber below).
+      - name: Refuse to replace published bundles
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! count=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --json assets --jq '[.assets[].name | select(endswith(".mcpb"))] | length' 2>"$RUNNER_TEMP/gh-err.txt"); then
+            if grep -q "release not found" "$RUNNER_TEMP/gh-err.txt"; then
+              exit 0            # no Release yet: the next step creates it
+            fi
+            cat "$RUNNER_TEMP/gh-err.txt" >&2  # any other error: stop rather than guess
+            exit 1
+          fi
+          if [ "$count" -gt 0 ]; then
+            echo "Release $TAG already has $count .mcpb bundle(s). A manual run doesn't replace them." >&2
+            exit 1
+          fi
+
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           path: artifacts
@@ -76,8 +131,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="${GITHUB_REF#refs/tags/}"
+          tag="$TAG"
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
               --title "$tag" --generate-notes --verify-tag
-          gh release upload "$tag" artifacts/*.mcpb --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$tag" artifacts/*.mcpb --repo "$GITHUB_REPOSITORY" \
+            ${{ github.event_name == 'push' && '--clobber' || '' }}
