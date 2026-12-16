@@ -13,7 +13,7 @@ distribution name:
 - **pypi.org → Account → Publishing → Add pending publisher**
   - Repository: `portainer/portainer-mcp`
   - Workflow: `release.yml`
-  - Environment: `release`
+  - Environment: `portainer`
 - **test.pypi.org → Account → Publishing → Add pending publisher**
   - Repository: `portainer/portainer-mcp`
   - Workflow: `release-test.yml`
@@ -22,10 +22,10 @@ distribution name:
 No PyPI tokens and no token rotation. If you ever rename the distribution,
 register new Pending Publishers under the new name.
 
-The PyPI and Docker Hub publish jobs run in the `release` GitHub environment.
+The PyPI and Docker Hub publish jobs run in the `portainer` GitHub environment.
 The workflows only name it; these GitHub settings do the restricting:
 
-- **GitHub → Settings → Environments → release → Deployment branches and
+- **GitHub → Settings → Environments → portainer → Deployment branches and
   tags** — selected tags only, with the rule `[0-9]*.[0-9]*.[0-9]*`.
 - **GitHub → Settings → Rules → Rulesets** — a tag ruleset on all tags that
   restricts creation, updates and deletion, with only repo admins in the
@@ -41,9 +41,9 @@ tag never starts these jobs, and only repo admins can push tags.
 The container image at `docker.io/portainer/portainer-mcp` ships from
 [`release-docker.yml`](../.github/workflows/release-docker.yml) on the same
 `X.Y.Z` tag trigger. Docker Hub doesn't support OIDC the way PyPI does, so this
-one uses a scoped access token stored in the `release` environment:
+one uses a scoped access token stored in the `portainer` environment:
 
-- **GitHub → Settings → Environments → release → Environment secrets** — add:
+- **GitHub → Settings → Environments → portainer → Environment secrets** — add:
   - `DOCKERHUB_USERNAME` — the bot account that owns the repo.
   - `DOCKERHUB_TOKEN` — a Docker Hub access token scoped **push-only** to
     `portainer/portainer-mcp` (Docker Hub → Account Settings → Personal access

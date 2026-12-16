@@ -35,7 +35,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     environment:
-      name: release
+      name: portainer
       url: https://pypi.org/p/mcp-portainer
     permissions:
       id-token: write
