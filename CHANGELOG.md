@@ -18,6 +18,17 @@ the MCP server.
 
 ### Fixed
 
+- **Stack env variables survive an update while redaction is on.** With env
+  values redacted (the default), a caller could not write a stack back
+  safely: omitting `Env` cleared every variable, and echoing it stored the
+  literal `[REDACTED]`. `StackUpdate`, `StackUpdateGit`, `StackGitRedeploy`,
+  `EdgeStackUpdate` and `edgeStackUpdateFromGit` now read the stack's current
+  env first. An omitted `Env`/`EnvVars` keeps the stored list, and a
+  `[REDACTED]` value is replaced by the stored value of that name. A
+  placeholder with no stored value behind it fails the call instead of being
+  sent. `Env: []` still clears. A bare call to `StackUpdate`,
+  `StackUpdateGit` or `edgeStackUpdateFromGit` is not given an env and still
+  fails with `400`. (#121)
 - **`.mcpb` macOS build moved from `macos-14` to `macos-15`.** GitHub retired
   the `macos-14` runner, so the 2.45.5 macOS build never started and no
   GitHub Release was created for 2.45.5.

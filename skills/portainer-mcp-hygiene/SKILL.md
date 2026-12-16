@@ -138,6 +138,41 @@ Stack, container, and Kubernetes env values come back as `[REDACTED]`. The respo
 - The sentinel `[REDACTED]` is a literal placeholder — never quote it back to the user as if it were the real value.
 - Redaction covers `Env` / `EnvVars` shapes (stack `Env` pairs, Docker `KEY=VAL` strings, K8s `env[].value`). K8s `valueFrom` references are preserved — they're references to a Secret/ConfigMap, not the secret material itself.
 
+**Writing a stack back is safe — the server resolves the sentinel.** Portainer's
+`StackUpdate` and `StackUpdateGit` do `stack.Env = payload.Env` unconditionally,
+so a payload built from a redacted read would either clear every variable (Env
+omitted) or store the literal `[REDACTED]` (sentinel echoed). The MCP closes
+that loop on the request side, for `StackUpdate`, `StackUpdateGit`,
+`StackGitRedeploy`, `EdgeStackUpdate` and `edgeStackUpdateFromGit` (the
+edge-stack tools use `EnvVars`, not `Env`):
+
+| You send | What the server does |
+|---|---|
+| `Env` omitted / `null` | keeps the stored env: reads the stack and sends its current list back. `StackGitRedeploy` needs no read, because Portainer keeps the list itself |
+| `Env` with `[REDACTED]` values | reads the stack and substitutes each stored value by name |
+| `Env: []` | passes through — the explicit way to clear every variable |
+| `Env` with real values | passes through untouched |
+| sentinel for a name the stack doesn't have, or whose stored value is itself the literal `[REDACTED]` | fails closed with a `ToolError`; nothing is sent — ask the user for the real value |
+
+For the edge-stack tools (`EdgeStackUpdate`, `edgeStackUpdateFromGit`) the same
+table applies with `EnvVars` in place of `Env` (`EdgeStackInspect` returns it
+under that name).
+
+So: round-trip a redacted stack normally, keep the names it gave you, and drop
+a name from the list to delete that variable. Never substitute the sentinel for
+a value you actually intend to set, and never assume the resolved value is
+something you can read back — it still comes out redacted.
+
+Two limits:
+
+- Only those five tools resolve the sentinel. Anywhere else — the stack create
+  tools, `docker_proxy`, `kubernetes_proxy` — `[REDACTED]` is stored as the
+  literal string, so never send it there.
+- The preserved env doesn't count as a body field. A call to `StackUpdate`,
+  `StackUpdateGit` or `edgeStackUpdateFromGit` with nothing else in its body
+  is still a bare call and still fails with `400` (see *Some update tools
+  replace stored settings with what you send*).
+
 ## Interpreting results, not just shrinking them
 
 Projecting the right fields only helps if you read them correctly. The
@@ -315,16 +350,19 @@ the running state off the `StackUpdateGit` response.
 `StackGitRedeploy`, they clear fields you omit instead of keeping them. Read
 the current values first and send them back with your change.
 
-- `StackUpdateGit`: send back `RepositoryReferenceName`, `AutoUpdate`, `Env`,
+- `StackUpdateGit`: send back `RepositoryReferenceName`, `AutoUpdate`,
   `Registries`, `Prune` and `TLSSkipVerify`. For credentials, pass `SourceID`
   (read `GitSourceId` from `StackInspect`; `StackList` returns null); it
   carries TLS too. Otherwise send `RepositoryAuthentication: true` with an
   empty `RepositoryPassword` to keep the stored credentials. The API never
   returns the password. Omitting `TLSSkipVerify` resets it to `false` on the
   stack and on its shared GitOps source.
-- `Env` values come back as `[REDACTED]` (see *Env values are redacted by
-  default*), so you can't send them back. Ask the user for the values, or
-  for `PORTAINER_EXPOSE_ENV_VALUES=1`. Never send `[REDACTED]` back.
+- `Env` (`EnvVars` on edge stacks) is the exception: the server keeps it for
+  you on the stack update tools. Omit it to keep the stored variables, or
+  send the list back as you read it and the `[REDACTED]` values are restored
+  by name (see *Writing a stack back is safe*). Ask the user for a value
+  only when you are adding or changing a variable. Never send `[REDACTED]`
+  to any other tool.
 - `EndpointUpdate` and `EndpointSettingsUpdate` clear `DeploymentOptions`
   if you omit it. Other fields are kept.
 - The same applies to `StackUpdate`, `endpointRegistryAccess`,
@@ -332,7 +370,8 @@ the current values first and send them back with your change.
   updates, and the backup settings tools.
 - A bare call to these tools fails with `400 Invalid request payload: EOF`
   on purpose. Don't add a placeholder field such as `Prune: false` to get
-  past it: that sends the replace and wipes the settings.
+  past it: that sends the replace and wipes the settings. The env the server
+  preserves is not added to a bare call, so it fails the same way.
 - A bare `AddonInstall` on an installed add-on upgrades it and resets its
   Helm values.
 
