@@ -20,9 +20,11 @@ because this is not a tool response) and rewrites the payload:
 
 * `Env` omitted (or null)  -> send the current env back, i.e. preserve;
 * value == `[REDACTED]`    -> substitute the current value for that name;
-* sentinel for a name the stack does not have -> fail closed, naming the
-  variable: there is no stored value to restore, and sending the sentinel
-  would poison the deployment;
+* sentinel for a name the stack does not have, or whose stored value is
+  itself the sentinel -> fail closed, naming the variable: there is no real
+  value to restore, and sending the sentinel would poison the deployment;
+* a read whose env is not a list of `{name, value}` string pairs -> fail
+  closed: nothing unconfirmed is forwarded in the stored list's place;
 * `Env: []`                -> pass through; an explicit clear stays possible;
 * real values              -> pass through untouched.
 
@@ -90,17 +92,39 @@ _OMITTED_ENV_CLEARS = frozenset(
 _MISSING = object()
 
 
+def _pair(item: dict) -> tuple[Any, Any]:
+    """Read an env entry as the `portainer.Pair` upstream decodes it into.
+
+    Go matches JSON keys to struct fields case-insensitively, so `Value` is
+    `value` to Portainer — and FastMCP forwards capitalized keys as sent,
+    the schema's `required` lowercase properties notwithstanding.
+    """
+    folded = {key.lower(): value for key, value in item.items()}
+    return folded.get("name"), folded.get("value")
+
+
 def _is_sentinel_item(item: Any) -> bool:
     """True when an env entry still carries the redaction sentinel.
 
     Handles both shapes `redaction.py` produces: `{name, value}` pairs and
-    Docker-native `KEY=VAL` strings.
+    Docker-native `KEY=VAL` strings. A pair counts under any casing of
+    `value`, even alongside a real value under another: which duplicate the
+    decoder keeps is not something to bet a deployed secret on.
     """
     if isinstance(item, dict):
-        return item.get("value") == redaction.SENTINEL
+        return any(
+            key.lower() == "value" and value == redaction.SENTINEL
+            for key, value in item.items()
+        )
     if isinstance(item, str):
         return item.endswith(f"={redaction.SENTINEL}")
     return False
+
+
+def _is_stored_pair(entry: Any) -> bool:
+    return isinstance(entry, dict) and all(
+        isinstance(field, str) for field in _pair(entry)
+    )
 
 
 def _as_env_list(value: Any) -> list | None:
@@ -122,43 +146,39 @@ def _as_env_list(value: Any) -> list | None:
     return None
 
 
-def _current_by_name(current: Any) -> dict[str, Any]:
-    """Index a stack's current env by variable name, keeping real values."""
-    out: dict[str, Any] = {}
-    if not isinstance(current, list):
-        return out
-    for item in current:
-        if isinstance(item, dict) and isinstance(item.get("name"), str):
-            out[item["name"]] = item.get("value")
-    return out
-
-
-def _no_stored_value(name: Any, tool: str, key: str) -> ToolError:
+def _cannot_restore(name: Any, reason: str, tool: str, key: str) -> ToolError:
     return ToolError(
-        f"{tool}: cannot restore {name!r} — the stack has no env "
-        f"variable by that name, so {redaction.SENTINEL} has no "
-        f"stored value behind it. Supply a real value, or omit "
-        f"`{key}` to keep the stack's current variables."
+        f"{tool}: cannot restore {name!r} — {reason}, so "
+        f"{redaction.SENTINEL} has no real value behind it. Supply a real "
+        f"value, or omit `{key}` to keep the stack's current variables."
     )
 
 
-def _resolve(env: list, by_name: dict[str, Any], tool: str, key: str) -> list:
+def _resolve(env: list, by_name: dict[str, str], tool: str, key: str) -> list:
     """Replace sentinels with the stored values, failing closed on unknowns."""
     resolved: list = []
     for item in env:
-        if isinstance(item, dict) and item.get("value") == redaction.SENTINEL:
-            name = item.get("name")
-            if not isinstance(name, str) or name not in by_name:
-                raise _no_stored_value(name, tool, key)
-            resolved.append({**item, "value": by_name[name]})
+        if not _is_sentinel_item(item):
+            resolved.append(item)
             continue
-        if isinstance(item, str) and item.endswith(f"={redaction.SENTINEL}"):
-            name = item[: -len(f"={redaction.SENTINEL}")]
-            if name not in by_name:
-                raise _no_stored_value(name, tool, key)
-            resolved.append(f"{name}={by_name[name]}")
-            continue
-        resolved.append(item)
+        is_pair = isinstance(item, dict)
+        name = _pair(item)[0] if is_pair else item[: -len(f"={redaction.SENTINEL}")]
+        if not isinstance(name, str) or name not in by_name:
+            raise _cannot_restore(
+                name, "the stack has no env variable by that name", tool, key
+            )
+        stored = by_name[name]
+        if stored == redaction.SENTINEL:
+            # An earlier echo already stored the placeholder. Sending it back
+            # would report a restore over a value that is no longer there.
+            raise _cannot_restore(
+                name, "the stack already stores the literal placeholder for it", tool, key
+            )
+        # Rebuilt on the canonical keys, so no other casing of `value` leaves
+        # here still carrying the sentinel.
+        resolved.append(
+            {"name": name, "value": stored} if is_pair else f"{name}={stored}"
+        )
     return resolved
 
 
@@ -207,15 +227,18 @@ class StackEnvRoundTripMiddleware(Middleware):
         # confirmed list may stand in for it. `null` is how Go encodes a nil
         # slice (a stack with no env); a missing key or any other type means
         # the response isn't the shape we expect, and guessing `[]` would
-        # clear every variable.
+        # clear every variable. The same goes for its entries: one without a
+        # string value would go back upstream as `null` (or as `KEY=None`),
+        # whether the list is forwarded whole or mined for replacements.
         current = body.get(key, _MISSING) if isinstance(body, dict) else _MISSING
         if current is None:
             return []
-        if not isinstance(current, list):
+        if not isinstance(current, list) or not all(map(_is_stored_pair, current)):
             raise ToolError(
-                f"{tool}: the stack read did not return a `{key}` list, so "
-                "its current env could not be confirmed; the update was not "
-                f"sent. Pass `{key}` explicitly (`[]` to clear)."
+                f"{tool}: the stack read did not return `{key}` as a list of "
+                "name/value pairs, so its current env could not be confirmed; "
+                f"the update was not sent. Pass `{key}` explicitly with real "
+                "values (`[]` to clear)."
             )
         return current
 
@@ -259,8 +282,8 @@ class StackEnvRoundTripMiddleware(Middleware):
             return await call_next(context)
 
         current = await self._fetch_env(arguments.get("id"), tool, key)
-        resolved = _resolve(env, _current_by_name(current), tool, key)
-        arguments[key] = resolved
+        by_name = dict(_pair(entry) for entry in current)
+        arguments[key] = _resolve(env, by_name, tool, key)
         logger.info(
             "stack env resolved on %s (%d sentinel value(s) restored)",
             tool,

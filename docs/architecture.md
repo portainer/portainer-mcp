@@ -352,15 +352,22 @@ env with the caller's
 own credential (`GET /stacks/{id}` — a server-side call, not a tool
 response, so no redaction applies) and rewrites the payload: an omitted
 `Env` becomes the current list, a `[REDACTED]` value is replaced by the
-stored value of that name, and a sentinel with no matching variable
-raises a `ToolError` instead of being forwarded. `Env: []` and real
+stored value of that name, and a sentinel with no matching variable —
+or one whose stored value is itself the sentinel, left by an earlier
+echo — raises a `ToolError` instead of being forwarded. Pair keys are
+read case-insensitively, because Go's decoder matches them that way: a
+`{Name, Value}` entry reaches Portainer as the same `portainer.Pair`, so
+it is resolved like the lowercase form and rebuilt as `{name, value}`.
+`Env: []` and real
 values pass through, so explicit clears and ordinary edits keep
 Portainer's replace semantics (drop a name to delete that variable).
 The read is skipped when the payload carries no sentinel, so the cost
 falls only on round-trips that need it. Values live in memory for the
 duration of the call: never logged, never in an error, never returned.
-A read that doesn't return the env key as a list (or `null`, Go's nil
-slice) fails closed rather than being taken as empty.
+A read that doesn't return the env key as a list of `{name, value}`
+string pairs (or `null`, Go's nil slice) fails closed rather than being
+taken as empty or forwarded with a `null` value — on the omitted path
+too, where the stored list goes back whole.
 
 The read and the write are not atomic: an update landing between them
 is overwritten by the snapshot. Portainer's stack update endpoints take

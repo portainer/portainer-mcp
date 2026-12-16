@@ -223,6 +223,44 @@ async def test_json_string_env_is_parsed_and_resolved():
     assert ctx.message.arguments["Env"] == [{"name": "OTHER", "value": "real-other"}]
 
 
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"Name": "OTHER", "Value": SENTINEL},
+        {"NAME": "OTHER", "VALUE": SENTINEL},
+        {"name": "OTHER", "value": "x", "Value": SENTINEL},
+        {"name": "OTHER", "Value": SENTINEL, "value": "x"},
+    ],
+)
+async def test_sentinel_under_any_key_casing_is_resolved(item):
+    # Go decodes `Value` into the same field as `value`, so the sentinel would
+    # be stored under either; the entry is rebuilt on the canonical keys.
+    mw = StackEnvRoundTripMiddleware(FakeClient())
+    ctx = _ctx("StackUpdate", id=10, Env=[item])
+    await _run(mw, ctx)
+    assert ctx.message.arguments["Env"] == [{"name": "OTHER", "value": "real-other"}]
+
+
+async def test_stored_pairs_are_read_under_any_key_casing():
+    client = FakeClient(env=[{"Name": "OTHER", "Value": "real-other"}])
+    mw = StackEnvRoundTripMiddleware(client)
+    ctx = _ctx("StackUpdate", id=10, Env=[{"name": "OTHER", "value": SENTINEL}])
+    await _run(mw, ctx)
+    assert ctx.message.arguments["Env"] == [{"name": "OTHER", "value": "real-other"}]
+
+
+async def test_stored_sentinel_is_not_restored():
+    # A stack an earlier echo already poisoned: there is no real value behind
+    # the placeholder, so resolving it would report a restore that isn't one.
+    client = FakeClient(env=[{"name": "OTHER", "value": SENTINEL}])
+    mw = StackEnvRoundTripMiddleware(client)
+    seen: list = []
+    ctx = _ctx("StackUpdate", id=10, Env=[{"name": "OTHER", "value": SENTINEL}])
+    with pytest.raises(ToolError, match="'OTHER'.*already stores"):
+        await _run(mw, ctx, seen)
+    assert seen == []
+
+
 # --- upstream read failures -------------------------------------------------
 
 
@@ -251,10 +289,27 @@ async def test_stack_without_env_yields_an_empty_list():
 
 
 @pytest.mark.parametrize(
-    "body", [{"Id": 10}, {"Id": 10, "Env": "oops"}, ["not", "a", "stack"]]
+    "body",
+    [
+        {"Id": 10},
+        {"Id": 10, "Env": "oops"},
+        ["not", "a", "stack"],
+        # Entries that aren't string pairs would be forwarded as `null`, a
+        # number, or `OTHER=None` — on the omitted path as well as the
+        # sentinel one, since the stored list goes back whole.
+        {"Id": 10, "Env": [{"name": "OTHER"}]},
+        {"Id": 10, "Env": [{"name": "OTHER", "value": None}]},
+        {"Id": 10, "Env": [{"name": "OTHER", "value": 123}]},
+        {"Id": 10, "Env": [{"name": "OTHER", "value": "ok"}, "OTHER=ok"]},
+    ],
 )
 @pytest.mark.parametrize(
-    "args", [{}, {"Env": [{"name": "OTHER", "value": SENTINEL}]}]
+    "args",
+    [
+        {},
+        {"Env": [{"name": "OTHER", "value": SENTINEL}]},
+        {"Env": [f"OTHER={SENTINEL}"]},
+    ],
 )
 async def test_unconfirmed_env_shape_fails_closed(body, args):
     mw = StackEnvRoundTripMiddleware(FakeClient(body=body))
@@ -314,9 +369,12 @@ async def test_edge_stack_unknown_sentinel_names_envvars_in_the_error():
 
 _ID = {"name": "id", "in": "path", "required": True, "schema": {"type": "integer"}}
 
+# `required` as in the shipped `portainer.Pair`: it does not stop FastMCP
+# forwarding an entry keyed `Name`/`Value`.
 _PAIR = {
     "type": "object",
     "properties": {"name": {"type": "string"}, "value": {"type": "string"}},
+    "required": ["name", "value"],
 }
 
 
@@ -419,6 +477,19 @@ async def test_edge_stack_update_wire_body_carries_the_stored_value():
     }
     assert str(write.url) == "http://test/edge_stacks/3"
     assert [str(r.url) for r in reads] == ["http://test/edge_stacks/3"]
+
+
+async def test_capitalized_pair_keys_do_not_carry_the_sentinel_to_the_wire():
+    write, _ = await _forwarded(
+        "StackUpdate",
+        {"id": 3, "Env": [{"Name": "OTHER", "Value": SENTINEL}]},
+        path="/stacks/{id}",
+        env_key="Env",
+        current=CURRENT,
+    )
+    assert json.loads(write.content) == {
+        "Env": [{"name": "OTHER", "value": "real-other"}]
+    }
 
 
 # --- against the spec the server actually ships ------------------------------

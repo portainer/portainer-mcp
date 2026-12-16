@@ -152,7 +152,7 @@ edge-stack tools use `EnvVars`, not `Env`):
 | `Env` with `[REDACTED]` values | reads the stack and substitutes each stored value by name |
 | `Env: []` | passes through — the explicit way to clear every variable |
 | `Env` with real values | passes through untouched |
-| sentinel for a name the stack doesn't have | fails closed with a `ToolError`; nothing is sent |
+| sentinel for a name the stack doesn't have, or whose stored value is itself the literal `[REDACTED]` | fails closed with a `ToolError`; nothing is sent — ask the user for the real value |
 
 For the edge-stack tools (`EdgeStackUpdate`, `edgeStackUpdateFromGit`) the same
 table applies with `EnvVars` in place of `Env` (`EdgeStackInspect` returns it
