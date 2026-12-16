@@ -13,23 +13,26 @@ distribution name:
 - **pypi.org → Account → Publishing → Add pending publisher**
   - Repository: `portainer/portainer-mcp`
   - Workflow: `release.yml`
-  - Environment: leave blank (any)
+  - Environment: `release`
 - **test.pypi.org → Account → Publishing → Add pending publisher**
   - Repository: `portainer/portainer-mcp`
   - Workflow: `release-test.yml`
   - Environment: leave blank (any)
 
-No GitHub secrets, no environments, no token rotation. If you ever rename the
-distribution, register new Pending Publishers under the new name.
+No PyPI tokens and no token rotation. If you ever rename the distribution,
+register new Pending Publishers under the new name.
+
+The PyPI and Docker Hub publish jobs run in the `release` GitHub environment.
+It only accepts `X.Y.Z` tags, and only repo admins can push tags.
 
 ### Docker Hub (image publish)
 
 The container image at `docker.io/portainer/portainer-mcp` ships from
 [`release-docker.yml`](../.github/workflows/release-docker.yml) on the same
 `X.Y.Z` tag trigger. Docker Hub doesn't support OIDC the way PyPI does, so this
-one uses a scoped access token in repo secrets:
+one uses a scoped access token stored in the `release` environment:
 
-- **GitHub → Settings → Secrets and variables → Actions** — add:
+- **GitHub → Settings → Environments → release → Environment secrets** — add:
   - `DOCKERHUB_USERNAME` — the bot account that owns the repo.
   - `DOCKERHUB_TOKEN` — a Docker Hub access token scoped **push-only** to
     `portainer/portainer-mcp` (Docker Hub → Account Settings → Personal access
@@ -126,8 +129,8 @@ receive plain `X.Y.Z`.
   version, retag.
 - **PyPI rejects upload (version exists):** PyPI doesn't allow re-uploading
   the same version, even after a yank. Bump the patch and retag.
-- **Trusted Publishing OIDC failure:** the Pending Publisher's repo /
-  workflow values must match exactly (case-sensitive).
+- **Trusted Publishing OIDC failure:** the Pending Publisher's repo,
+  workflow and environment values must match exactly (case-sensitive).
 - **Rebuilding an existing tag's `.mcpb` bundles:** fix the workflow on
   `main`, then **GitHub → Actions → Release (MCPB) → Run workflow** from
   `main`:
