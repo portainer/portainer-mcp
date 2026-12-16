@@ -91,6 +91,11 @@ jobs:
   release:
     needs: build
     if: github.event_name == 'push' || inputs.publish
+    # One publish per tag at a time, so a queued run sees the bundles the
+    # previous run uploaded. Tag-push and manual runs share the group.
+    concurrency:
+      group: release-mcpb-${{ inputs.tag || github.ref_name }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: write           # create/update the GitHub Release
@@ -130,4 +135,5 @@ jobs:
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
               --title "$tag" --generate-notes --verify-tag
-          gh release upload "$tag" artifacts/*.mcpb --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$tag" artifacts/*.mcpb --repo "$GITHUB_REPOSITORY" \
+            ${{ github.event_name == 'push' && '--clobber' || '' }}
