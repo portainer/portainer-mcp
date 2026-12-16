@@ -31,6 +31,11 @@ The workflows only name it; these GitHub settings do the restricting:
   restricts creation, updates and deletion, with only repo admins in the
   bypass list.
 
+The workflows' `[0-9]+.[0-9]+.[0-9]+` tag filter decides which tags start the
+jobs. The environment rule is a second, looser check: environment rules are
+globs with no `+`, so `[0-9]*` also matches tags like `1foo.2bar.3baz`. Such a
+tag never starts these jobs, and only repo admins can push tags.
+
 ### Docker Hub (image publish)
 
 The container image at `docker.io/portainer/portainer-mcp` ships from
