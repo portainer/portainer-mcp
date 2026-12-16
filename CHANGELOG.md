@@ -22,6 +22,11 @@ the MCP server.
   the `macos-14` runner, so the 2.45.5 macOS build never started and no
   GitHub Release was created for 2.45.5.
 
+### Security
+
+- **PyPI and Docker Hub publish jobs run in the `portainer` environment.** They
+  start only on `X.Y.Z` tags, and only repo admins can push tags.
+
 ## [2.45.5] — 2026-12-14
 
 Targets Portainer 2.45.x. The patch number is aligned with Portainer 2.45.5;
