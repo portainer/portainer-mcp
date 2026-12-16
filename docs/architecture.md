@@ -351,7 +351,9 @@ the tool call. For `StackUpdate`, `StackUpdateGit`,
 env with the caller's
 own credential (`GET /stacks/{id}` — a server-side call, not a tool
 response, so no redaction applies) and rewrites the payload: an omitted
-`Env` becomes the current list, a `[REDACTED]` value is replaced by the
+`Env` becomes the current list (except on `StackGitRedeploy`, which is
+passed through unread because Portainer keeps the stored list there), a
+`[REDACTED]` value is replaced by the
 stored value of that name, and a sentinel with no matching variable —
 or one whose stored value is itself the sentinel, left by an earlier
 echo — raises a `ToolError` instead of being forwarded. Pair keys are
@@ -361,13 +363,24 @@ it is resolved like the lowercase form and rebuilt as `{name, value}`.
 `Env: []` and real
 values pass through, so explicit clears and ordinary edits keep
 Portainer's replace semantics (drop a name to delete that variable).
-The read is skipped when the payload carries no sentinel, so the cost
+The read is skipped when a supplied list carries no sentinel, so the cost
 falls only on round-trips that need it. Values live in memory for the
 duration of the call: never logged, never in an error, never returned.
 A read that doesn't return the env key as a list of `{name, value}`
 string pairs (or `null`, Go's nil slice) fails closed rather than being
 taken as empty or forwarded with a `null` value — on the omitted path
 too, where the stored list goes back whole.
+
+A bare call is left bare. `StackUpdate`, `StackUpdateGit` and
+`edgeStackUpdateFromGit` are in `json_body.NO_EMPTY_BODY_OPERATIONS`:
+with no body field they go out with no body, and Portainer's `400 … EOF`
+is what stops an empty payload from replacing the stored settings. A
+preserved env would be that call's whole body — Portainer would accept
+it and clear the branch, auto-update and everything else the handler
+replaces. So when one of those calls carries no body field (nothing
+beyond `id`, `endpointId` and `select`), the middleware forwards it
+untouched and skips the read. `EdgeStackUpdate` is outside that set — a
+bare call already goes out as `{}` — so its `EnvVars` is still preserved.
 
 The read and the write are not atomic: an update landing between them
 is overwritten by the snapshot. Portainer's stack update endpoints take

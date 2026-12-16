@@ -17,9 +17,12 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.providers.openapi import MCPType, RouteMap
 
+from portainer_mcp import json_body
 from portainer_mcp.env_roundtrip import (
     ENV_KEY_BY_TOOL,
     StackEnvRoundTripMiddleware,
+    _NON_BODY_ARGUMENTS,
+    _OMITTED_ENV_CLEARS,
     _READ_PATH,
 )
 from portainer_mcp.redaction import SENTINEL
@@ -94,7 +97,7 @@ async def test_omitted_env_is_preserved_not_cleared():
 async def test_null_env_is_treated_as_omitted():
     client = FakeClient()
     mw = StackEnvRoundTripMiddleware(client)
-    ctx = _ctx("StackUpdate", id=10, Env=None)
+    ctx = _ctx("StackUpdate", id=10, StackFileContent="services: {}", Env=None)
     await _run(mw, ctx)
     assert ctx.message.arguments["Env"] == CURRENT
 
@@ -123,6 +126,45 @@ async def test_omitted_env_without_id_fails_closed():
     mw = StackEnvRoundTripMiddleware(client)
     with pytest.raises(ToolError, match="`id` is required"):
         await _run(mw, _ctx("StackUpdate", StackFileContent="services: {}"))
+
+
+# --- bare calls ---------------------------------------------------------------
+#
+# StackUpdate, StackUpdateGit and edgeStackUpdateFromGit are in
+# `NO_EMPTY_BODY_OPERATIONS`: with no body field they go out with no body and
+# Portainer answers 400, because their handlers replace stored settings with
+# whatever the body holds. A preserved env list would be that body.
+
+
+@pytest.mark.parametrize(
+    "tool,arguments",
+    [
+        ("StackUpdate", {"id": 10, "endpointId": 2}),
+        ("StackUpdateGit", {"id": 10, "endpointId": 2}),
+        ("StackUpdateGit", {"id": 10, "endpointId": 2, "select": "Id"}),
+        ("StackUpdateGit", {"id": 10, "endpointId": 2, "Env": None, "Prune": None}),
+        ("edgeStackUpdateFromGit", {"id": 3}),
+        ("edgeStackUpdateFromGit", {"id": 3, "EnvVars": None}),
+    ],
+)
+async def test_bare_call_is_left_bare(tool, arguments):
+    client = FakeClient()
+    mw = StackEnvRoundTripMiddleware(client)
+    ctx = _ctx(tool, **arguments)
+    seen: list = []
+    await _run(mw, ctx, seen)
+    assert client.calls == []
+    assert seen == [arguments]
+
+
+async def test_bare_edge_stack_update_still_preserves_envvars():
+    # Not in NO_EMPTY_BODY_OPERATIONS: a bare EdgeStackUpdate is sent as `{}`
+    # and accepted, so the stored list has to ride along.
+    client = FakeClient(body={"Id": 3, "EnvVars": CURRENT})
+    mw = StackEnvRoundTripMiddleware(client)
+    ctx = _ctx("EdgeStackUpdate", id=3)
+    await _run(mw, ctx)
+    assert ctx.message.arguments["EnvVars"] == CURRENT
 
 
 # --- explicit clear / real values ------------------------------------------
@@ -269,7 +311,7 @@ async def test_http_error_on_read_fails_closed():
     mw = StackEnvRoundTripMiddleware(client)
     forwarded: list = []
     with pytest.raises(ToolError, match="HTTP 403"):
-        await _run(mw, _ctx("StackUpdate", id=10), seen=forwarded)
+        await _run(mw, _ctx("StackUpdate", id=10, Prune=True), seen=forwarded)
     assert forwarded == []
 
 
@@ -277,13 +319,13 @@ async def test_transport_error_on_read_fails_closed():
     client = FakeClient(exc=httpx.ConnectError("boom"))
     mw = StackEnvRoundTripMiddleware(client)
     with pytest.raises(ToolError, match="ConnectError"):
-        await _run(mw, _ctx("StackUpdate", id=10))
+        await _run(mw, _ctx("StackUpdate", id=10, Prune=True))
 
 
 async def test_stack_without_env_yields_an_empty_list():
     client = FakeClient(env=None)
     mw = StackEnvRoundTripMiddleware(client)
-    ctx = _ctx("StackUpdate", id=10)
+    ctx = _ctx("StackUpdate", id=10, Prune=True)
     await _run(mw, ctx)
     assert ctx.message.arguments["Env"] == []
 
@@ -315,7 +357,7 @@ async def test_unconfirmed_env_shape_fails_closed(body, args):
     mw = StackEnvRoundTripMiddleware(FakeClient(body=body))
     seen: list = []
     with pytest.raises(ToolError, match="could not be confirmed"):
-        await _run(mw, _ctx("StackUpdate", id=10, **args), seen)
+        await _run(mw, _ctx("StackUpdate", id=10, Prune=True, **args), seen)
     assert seen == []
 
 
@@ -403,7 +445,8 @@ def _spec(path: str, operation_id: str, env_key: str) -> dict:
                                         env_key: {
                                             "type": "array",
                                             "items": {"$ref": "#/components/schemas/Pair"},
-                                        }
+                                        },
+                                        "Prune": {"type": "boolean"},
                                     },
                                 }
                             }
@@ -440,6 +483,7 @@ async def _forwarded(
         route_maps=[RouteMap(methods="*", mcp_type=MCPType.TOOL)],
         validate_output=False,
     )
+    await json_body.install(mcp)
     mcp.add_middleware(StackEnvRoundTripMiddleware(client))
 
     await mcp.call_tool(tool, args)
@@ -490,6 +534,38 @@ async def test_capitalized_pair_keys_do_not_carry_the_sentinel_to_the_wire():
     assert json.loads(write.content) == {
         "Env": [{"name": "OTHER", "value": "real-other"}]
     }
+
+
+@pytest.mark.parametrize(
+    "tool,path,env_key",
+    [
+        ("StackUpdate", "/stacks/{id}", "Env"),
+        ("StackUpdateGit", "/stacks/{id}/git", "Env"),
+        ("edgeStackUpdateFromGit", "/edge_stacks/{id}/git", "EnvVars"),
+    ],
+)
+async def test_bare_call_reaches_the_wire_with_no_body(tool, path, env_key):
+    # Where env_roundtrip.py meets json_body.py: had the stored env been
+    # injected, this request would carry it as its only body field, and
+    # Portainer would accept the call and clear the stack's other settings.
+    write, reads = await _forwarded(
+        tool, {"id": 3}, path=path, env_key=env_key, current=CURRENT
+    )
+    assert write.content == b""
+    assert "content-type" not in write.headers
+    assert reads == []
+
+
+async def test_omitted_env_rides_along_with_another_body_field():
+    write, reads = await _forwarded(
+        "StackUpdateGit",
+        {"id": 3, "Prune": True},
+        path="/stacks/{id}/git",
+        env_key="Env",
+        current=CURRENT,
+    )
+    assert json.loads(write.content) == {"Prune": True, "Env": CURRENT}
+    assert [str(r.url) for r in reads] == ["http://test/stacks/3"]
 
 
 # --- against the spec the server actually ships ------------------------------
@@ -595,3 +671,21 @@ def test_mapping_matches_the_shipped_spec(tool: str, key: str):
     assert key in _response_keys(spec, get_op), (
         f"{read_path} GET does not return `{key}`, so the read would come back empty"
     )
+
+
+@pytest.mark.parametrize(
+    "tool", sorted(_OMITTED_ENV_CLEARS & json_body.NO_EMPTY_BODY_OPERATIONS)
+)
+def test_non_body_arguments_match_the_shipped_spec(tool: str):
+    # A call is bare when nothing is left once `_NON_BODY_ARGUMENTS` is set
+    # aside. A path or query parameter missing from that set would read as a
+    # body field, and the env would go out as the only thing in the body.
+    spec = _shipped_spec()
+    op = next(op for _, _, op in _operations(spec) if op["operationId"] == tool)
+
+    parameters = {parameter["name"] for parameter in op.get("parameters", [])}
+    assert parameters <= _NON_BODY_ARGUMENTS, (
+        f"{tool} takes {sorted(parameters - _NON_BODY_ARGUMENTS)} outside its body"
+    )
+    shadowed = _body_keys(spec, op) & _NON_BODY_ARGUMENTS
+    assert not shadowed, f"{tool} has body fields named {sorted(shadowed)}"

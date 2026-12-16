@@ -18,7 +18,11 @@ server closes the loop on the request side. Before a stack write is forwarded
 it reads the stack's current env upstream (where redaction does not apply,
 because this is not a tool response) and rewrites the payload:
 
-* `Env` omitted (or null)  -> send the current env back, i.e. preserve;
+* `Env` omitted (or null)  -> send the current env back, i.e. preserve —
+  unless the call has no body field at all and the operation is one that
+  must not gain a body (`json_body.NO_EMPTY_BODY_OPERATIONS`): that call is
+  left bare, so it still fails upstream instead of replacing the stack's
+  other settings with an env-only payload;
 * value == `[REDACTED]`    -> substitute the current value for that name;
 * sentinel for a name the stack does not have, or whose stored value is
   itself the sentinel -> fail closed, naming the variable: there is no real
@@ -50,6 +54,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 
 from portainer_mcp import redaction
+from portainer_mcp.json_body import NO_EMPTY_BODY_OPERATIONS
 
 logger = logging.getLogger("portainer_mcp")
 
@@ -89,7 +94,24 @@ _OMITTED_ENV_CLEARS = frozenset(
     {"StackUpdate", "StackUpdateGit", "EdgeStackUpdate", "edgeStackUpdateFromGit"}
 )
 
+# What the tools above take outside the request body: their path and query
+# parameters, plus the `select` that shaping adds to every tool. Unknown
+# arguments are rejected before the request is built, so anything else a call
+# carries is a body field.
+_NON_BODY_ARGUMENTS = frozenset({"id", "endpointId", "select"})
+
 _MISSING = object()
+
+
+def _is_bare(arguments: dict) -> bool:
+    """True when the call would go out with no request body.
+
+    `None` counts as absent: the request director drops it.
+    """
+    return all(
+        value is None or name in _NON_BODY_ARGUMENTS
+        for name, value in arguments.items()
+    )
 
 
 def _pair(item: dict) -> tuple[Any, Any]:
@@ -260,6 +282,12 @@ class StackEnvRoundTripMiddleware(Middleware):
         if raw is _MISSING:
             if tool not in _OMITTED_ENV_CLEARS:
                 # Upstream already treats nil as "keep"; nothing to fix.
+                return await call_next(context)
+            if tool in NO_EMPTY_BODY_OPERATIONS and _is_bare(arguments):
+                # A bare call to these goes out with no body and fails with
+                # 400, on purpose. An injected env would be its whole body:
+                # Portainer would accept it and clear every other setting the
+                # handler replaces (branch, auto-update, compose file, ...).
                 return await call_next(context)
             arguments[key] = await self._fetch_env(arguments.get("id"), tool, key)
             logger.info(
