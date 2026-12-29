@@ -61,6 +61,28 @@ claude mcp add portainer \
 For other clients, see
 [`docs/distribution/`](https://github.com/portainer/portainer-mcp/tree/main/docs/distribution).
 
+### Reuse one installation across local clients
+
+If your editor starts the server frequently or runs multiple sessions, you can
+[install it once with uv](https://docs.astral.sh/uv/concepts/tools/).
+Running the installed executable directly skips dependency resolution at
+startup and keeps the server environment outside the disposable `uvx` cache.
+
+Choose the [minor version matching your Portainer instance](docs/versioning.md).
+For Portainer 2.45.x, run the following in a terminal.
+
+```sh
+uv tool install "mcp-portainer~=2.45.0"
+uv tool dir --bin
+```
+
+Set your MCP client's command to the absolute path of `mcp-portainer`
+(`mcp-portainer.exe` on Windows) in the printed directory. Remove the
+`--from` argument, its package specification and the trailing command name.
+Keep the same environment variables and restart the client.
+
+Run `uv tool upgrade mcp-portainer` to update within the selected version range.
+
 ### Team deployment (container)
 
 A way to have multiple users interacting with your Portainer instance via MCP. Deployed as a [`container`](https://hub.docker.com/r/portainer/portainer-mcp) inside your infrastructure, accessed by users from their workstations over HTTPS. A shared secret gates the MCP server and every client also forwards its own Portainer API key so that each user acts under their own Portainer identity.
