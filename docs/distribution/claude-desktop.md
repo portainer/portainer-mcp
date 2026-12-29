@@ -35,6 +35,10 @@ Claude Desktop > Settings > Developer > Edit Config and choose one of the path b
 `uv` must be on `PATH` — see
 [the uv install docs](https://docs.astral.sh/uv/getting-started/installation/).
 
+For frequent launches, you can [reuse an installed server](../../README.md#reuse-one-installation-across-local-clients).
+In the JSON above, replace `"uvx"` with the full path to the installed executable,
+remove the `"args"` line and leave `"env"` unchanged.
+
 Restart Claude Desktop after every config change. Logs land in
 `~/Library/Logs/Claude/mcp*.log` (macOS) or `%APPDATA%\Claude\logs\`
 (Windows).
